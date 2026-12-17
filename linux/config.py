@@ -1,5 +1,6 @@
 """Cấu hình cảm biến mực nước, mạng WiFi/4G và MQTT cho Raspberry Pi."""
 
+import json
 import os
 import platform
 import socket
@@ -73,3 +74,66 @@ MQTT_PASS = os.getenv("MQTT_PASS", "MqttPassword123$%^")
 DEVICE_ID = os.getenv("DEVICE_ID", _machine_uid())
 MQTT_TOPIC = os.getenv("MQTT_TOPIC", f"sensors/{DEVICE_ID}/telemetry")
 PUBLISH_INTERVAL_SEC = float(os.getenv("MQTT_INTERVAL", "5.0"))
+WS_URL = os.getenv("WS_URL", "wss://connect.aitogy.com/ws/sensor")
+
+RUNTIME_CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtime_config.json")
+_RUNTIME_KEYS = {
+    "mqtt_host": ("MQTT_HOST", str),
+    "mqtt_port": ("MQTT_PORT", int),
+    "mqtt_user": ("MQTT_USER", str),
+    "mqtt_pass": ("MQTT_PASS", str),
+    "mqtt_topic": ("MQTT_TOPIC", str),
+    "mqtt_interval": ("PUBLISH_INTERVAL_SEC", float),
+    "publish_interval_sec": ("PUBLISH_INTERVAL_SEC", float),
+    "sensor_interval": ("POLL_INTERVAL_SEC", float),
+    "poll_interval_sec": ("POLL_INTERVAL_SEC", float),
+    "level_offset_m": ("LEVEL_OFFSET_M", float),
+    "ws_url": ("WS_URL", str),
+}
+
+
+def apply_runtime_config(data: dict) -> bool:
+    """Áp dụng cấu hình động từ dict; trả về True nếu thông số MQTT broker thay đổi."""
+    broker_changed = False
+    for key, val in data.items():
+        spec = _RUNTIME_KEYS.get(str(key).lower())
+        if not spec or val is None:
+            continue
+        attr, cast = spec
+        try:
+            parsed = cast(val)
+        except (TypeError, ValueError):
+            continue
+        if attr in {"MQTT_HOST", "MQTT_PORT", "MQTT_USER", "MQTT_PASS"} and globals().get(attr) != parsed:
+            broker_changed = True
+        globals()[attr] = parsed
+    return broker_changed
+
+
+def save_runtime_config(updates: dict) -> bool:
+    """Lưu cấu hình nhận qua MQTT vào runtime_config.json và áp dụng ngay."""
+    current = {}
+    if os.path.exists(RUNTIME_CONFIG_PATH):
+        try:
+            with open(RUNTIME_CONFIG_PATH, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    current = loaded
+        except Exception:
+            pass
+    for k, v in updates.items():
+        if str(k).lower() in _RUNTIME_KEYS and v is not None:
+            current[str(k).lower()] = v
+    with open(RUNTIME_CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(current, f, indent=2)
+    return apply_runtime_config(current)
+
+
+if os.path.exists(RUNTIME_CONFIG_PATH):
+    try:
+        with open(RUNTIME_CONFIG_PATH, "r", encoding="utf-8") as _f:
+            _loaded = json.load(_f)
+            if isinstance(_loaded, dict):
+                apply_runtime_config(_loaded)
+    except Exception:
+        pass

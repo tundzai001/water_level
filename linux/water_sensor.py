@@ -17,6 +17,14 @@ try:
 except ImportError:
     mqtt = None
 
+try:
+    import websocket
+except ImportError:
+    websocket = None
+
+_mqtt_reload_needed = False
+_ws_conn = None
+
 
 def crc16_modbus(data: bytes) -> bytes:
     crc = 0xFFFF
@@ -70,6 +78,22 @@ def auto_detect_sensor_port() -> tuple[str, int] | None:
     return None
 
 
+def _on_mqtt_connect(client, userdata, flags, reason_code, properties=None):
+    client.subscribe(f"sensors/{config.DEVICE_ID}/config", qos=1)
+    client.subscribe("sensors/all/config", qos=1)
+
+
+def _on_mqtt_message(client, userdata, msg):
+    global _mqtt_reload_needed
+    try:
+        data = json.loads(msg.payload.decode("utf-8"))
+        if isinstance(data, dict) and config.save_runtime_config(data):
+            print(f"[CFG] Cap nhat MQTT broker moi: {config.MQTT_HOST}:{config.MQTT_PORT}")
+            _mqtt_reload_needed = True
+    except Exception as exc:
+        print(f"[CFG][WARN] Bo qua config loi: {exc}")
+
+
 def create_mqtt_client():
     if not config.MQTT_ENABLE or mqtt is None:
         if config.MQTT_ENABLE and mqtt is None:
@@ -80,6 +104,8 @@ def create_mqtt_client():
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
     else:
         client = mqtt.Client(client_id=client_id)
+    client.on_connect = _on_mqtt_connect
+    client.on_message = _on_mqtt_message
     if config.MQTT_USER:
         client.username_pw_set(config.MQTT_USER, config.MQTT_PASS)
     try:
@@ -92,7 +118,29 @@ def create_mqtt_client():
         return None
 
 
+def send_via_websocket(payload: str) -> bool:
+    global _ws_conn
+    if websocket is None or not config.WS_URL:
+        return False
+    url = f"{config.WS_URL.rstrip('/')}/{config.DEVICE_ID}"
+    try:
+        if _ws_conn is None:
+            _ws_conn = websocket.create_connection(url, timeout=5)
+        _ws_conn.send(payload)
+        return True
+    except Exception as exc:
+        print(f"[WS][ERR] Loi gui WebSocket ({url}): {exc}")
+        try:
+            if _ws_conn is not None:
+                _ws_conn.close()
+        except Exception:
+            pass
+        _ws_conn = None
+        return False
+
+
 def main():
+    global _mqtt_reload_needed
     transport = net_manager.ensure_network()
     print(f"[NET] Dang dung mang: {transport} | Device ID: {config.DEVICE_ID}")
 
@@ -117,9 +165,25 @@ def main():
                     transport = net_manager.detect_transport()
                     now = time.monotonic()
 
-                    if config.MQTT_ENABLE and client is None and (now - last_reconnect >= 10.0):
+                    if _mqtt_reload_needed:
+                        _mqtt_reload_needed = False
+                        if client is not None:
+                            try:
+                                client.loop_stop()
+                                client.disconnect()
+                            except Exception:
+                                pass
+                        client = create_mqtt_client()
+                        last_reconnect = now
+
+                    if config.MQTT_ENABLE and (client is None or not client.is_connected()) and (now - last_reconnect >= 30.0):
                         last_reconnect = now
                         if transport != "OFFLINE":
+                            if client is not None:
+                                try:
+                                    client.loop_stop()
+                                except Exception:
+                                    pass
                             client = create_mqtt_client()
 
                     res = read_water_sensor(ser)
@@ -129,7 +193,7 @@ def main():
                         pressure_kpa = round(pressure_kpa, 2)
                         print(f"[SENSOR] Muc nuoc: {level_m:.3f} m | Ap suat: {pressure_kpa:.2f} kPa | Net: {transport}")
 
-                        if client and transport != "OFFLINE" and (now - last_pub >= config.PUBLISH_INTERVAL_SEC):
+                        if transport != "OFFLINE" and (now - last_pub >= config.PUBLISH_INTERVAL_SEC):
                             last_pub = now
                             payload = json.dumps({
                                 "device_id": config.DEVICE_ID,
@@ -146,9 +210,14 @@ def main():
                                 "transport": transport,
                                 "uptime_s": int(now - started),
                             })
-                            info = client.publish(config.MQTT_TOPIC, payload, qos=0, retain=False)
-                            if info.rc == mqtt.MQTT_ERR_SUCCESS:
-                                print(f"[MQTT][TX] {config.MQTT_TOPIC} -> {payload}")
+                            sent_mqtt = False
+                            if client and client.is_connected():
+                                info = client.publish(config.MQTT_TOPIC, payload, qos=0, retain=False)
+                                if info.rc == mqtt.MQTT_ERR_SUCCESS:
+                                    sent_mqtt = True
+                                    print(f"[MQTT][TX] {config.MQTT_TOPIC} -> {payload}")
+                            if not sent_mqtt and send_via_websocket(payload):
+                                print(f"[WS][TX] {config.WS_URL}/{config.DEVICE_ID} -> {payload}")
                     else:
                         print("[SENSOR][ERR] Timeout hoac sai CRC")
 
