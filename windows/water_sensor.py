@@ -26,64 +26,21 @@ def crc16_modbus(data: bytes) -> bytes:
     return struct.pack("<H", crc)
 
 
-def _modbus_read_holding(ser: serial.Serial, slave: int, addr: int, count: int) -> bytes | None:
-    req = struct.pack(">BBHH", slave, 0x03, addr, count)
+def read_water_sensor(ser: serial.Serial):
+    req = struct.pack(">BBHH", config.SENSOR_SLAVE, 0x03, 0x0010, 6)
     ser.reset_input_buffer()
     ser.write(req + crc16_modbus(req))
 
-    expected_len = 5 + count * 2
-    resp = ser.read(expected_len)
-    if len(resp) != expected_len or crc16_modbus(resp[:-2]) != resp[-2:]:
+    resp = ser.read(17)
+    if len(resp) != 17 or crc16_modbus(resp[:-2]) != resp[-2:]:
         return None
-    if resp[0] != slave or resp[1] != 0x03 or resp[2] != count * 2:
+    if resp[0] != config.SENSOR_SLAVE or resp[1] != 0x03 or resp[2] != 12:
         return None
-    return resp[3:-2]
 
-
-def read_water_sensor(ser: serial.Serial) -> dict | None:
-    data = _modbus_read_holding(ser, config.SENSOR_SLAVE, 0x0010, 6)
-    if data is None:
-        return None
-    raw_press, dec_press, raw_level, dec_level = struct.unpack(">iHiH", data)
+    raw_press, dec_press, raw_level, dec_level = struct.unpack(">iHiH", resp[3:15])
     pressure_kpa = raw_press / (10 ** dec_press) if dec_press <= 6 else raw_press
     level_m = (raw_level / (10 ** dec_level) if dec_level <= 6 else raw_level) + config.LEVEL_OFFSET_M
-    return {
-        "water_level": {
-            "level_m": round(level_m, 3),
-            "pressure_kpa": round(pressure_kpa, 2),
-        }
-    }
-
-
-def read_rain_sensor(ser: serial.Serial) -> dict | None:
-    data = _modbus_read_holding(ser, config.SENSOR_SLAVE, config.SENSOR_REG_ADDR, 1)
-    if data is None:
-        return None
-    raw = struct.unpack(">H", data)[0]
-    rainfall_mm = round(raw * config.SENSOR_SCALE + config.SENSOR_OFFSET, 2)
-    return {"rain": {"rainfall_mm": rainfall_mm}}
-
-
-def read_generic_sensor(ser: serial.Serial) -> dict | None:
-    count = max(1, min(config.SENSOR_REG_COUNT, 2))
-    data = _modbus_read_holding(ser, config.SENSOR_SLAVE, config.SENSOR_REG_ADDR, count)
-    if data is None:
-        return None
-    raw = struct.unpack(">i" if count == 2 else ">h", data)[0]
-    value = round(raw * config.SENSOR_SCALE + config.SENSOR_OFFSET, 3)
-    return {"generic": {"value": value}}
-
-
-SENSOR_READERS = {
-    "water_level": read_water_sensor,
-    "rain": read_rain_sensor,
-    "generic": read_generic_sensor,
-}
-
-
-def read_configured_sensor(ser: serial.Serial) -> dict | None:
-    reader = SENSOR_READERS.get(config.SENSOR_TYPE, read_generic_sensor)
-    return reader(ser)
+    return level_m, pressure_kpa
 
 
 def candidate_ports() -> list[str]:
@@ -98,7 +55,7 @@ def auto_detect_sensor_port() -> tuple[str, int] | None:
         for baud in bauds:
             try:
                 with serial.Serial(port, baud, timeout=0.35) as ser:
-                    if read_configured_sensor(ser) is not None:
+                    if read_water_sensor(ser) is not None:
                         return port, baud
             except serial.SerialException:
                 continue
@@ -168,28 +125,30 @@ def main():
                         if transport != "OFFLINE" or net_manager.has_internet():
                             client = create_mqtt_client()
 
-                    sensors = read_configured_sensor(ser)
-                    if sensors:
-                        summary = " | ".join(
-                            f"{k}: {', '.join(f'{mk}={mv}' for mk, mv in v.items())}"
-                            for k, v in sensors.items()
-                        )
-                        print(f"[SENSOR] {summary} | Net: {transport}")
+                    res = read_water_sensor(ser)
+                    if res:
+                        level_m, pressure_kpa = res
+                        level_m = round(level_m, 3)
+                        pressure_kpa = round(pressure_kpa, 2)
+                        print(f"[SENSOR] Muc nuoc: {level_m:.3f} m | Ap suat: {pressure_kpa:.2f} kPa | Net: {transport}")
 
                         if client and transport != "OFFLINE" and (now - last_pub >= config.PUBLISH_INTERVAL_SEC):
                             last_pub = now
-                            body = {
+                            payload = json.dumps({
                                 "device_id": config.DEVICE_ID,
                                 "platform": config.PLATFORM,
                                 "device_type": "environment_monitoring",
-                                "sensor_type": config.SENSOR_TYPE,
-                                "sensors": sensors,
+                                "sensors": {
+                                    "water_level": {
+                                        "level_m": level_m,
+                                        "pressure_kpa": pressure_kpa,
+                                    }
+                                },
+                                "level_m": level_m,
+                                "pressure_kpa": pressure_kpa,
                                 "transport": transport,
                                 "uptime_s": int(now - started),
-                            }
-                            if "water_level" in sensors:
-                                body.update(sensors["water_level"])
-                            payload = json.dumps(body)
+                            })
                             info = client.publish(config.MQTT_TOPIC, payload, qos=0, retain=False)
                             if info.rc == mqtt.MQTT_ERR_SUCCESS:
                                 print(f"[MQTT][TX] {config.MQTT_TOPIC} -> {payload}")

@@ -48,18 +48,10 @@ def _machine_uid() -> str:
 
 PLATFORM = _detect_platform()
 
-
-# Loại cảm biến: "water_level" | "rain" | "generic"
-SENSOR_TYPE = os.getenv("SENSOR_TYPE", "water_level").strip().lower()
-
 # RS485 / Modbus RTU ("auto" tự quét /dev/ttyUSB*, /dev/ttyACM*, /dev/serial0)
 SENSOR_PORT = os.getenv("SENSOR_PORT", "auto")
 SENSOR_BAUD = int(os.getenv("SENSOR_BAUD", "9600"))
 SENSOR_SLAVE = int(os.getenv("SENSOR_SLAVE", "1"))
-SENSOR_REG_ADDR = int(os.getenv("SENSOR_REG_ADDR", "0"))
-SENSOR_REG_COUNT = int(os.getenv("SENSOR_REG_COUNT", "1"))
-SENSOR_SCALE = float(os.getenv("SENSOR_SCALE", "0.1"))
-SENSOR_OFFSET = float(os.getenv("SENSOR_OFFSET", "0.0"))
 LEVEL_OFFSET_M = float(os.getenv("LEVEL_OFFSET_M", "0.0"))
 POLL_INTERVAL_SEC = float(os.getenv("SENSOR_INTERVAL", "2.0"))
 
