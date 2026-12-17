@@ -25,7 +25,7 @@ WIFI_SSID = os.getenv("WIFI_SSID", "")
 
 # MQTT Broker
 MQTT_ENABLE = os.getenv("MQTT_ENABLE", "1") == "1"
-MQTT_HOST = os.getenv("MQTT_HOST", "aitogy.click")
+MQTT_HOST = os.getenv("MQTT_HOST", "45.117.179.125")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_USER = os.getenv("MQTT_USER", "mqttUser")
 MQTT_PASS = os.getenv("MQTT_PASS", "MqttPassword123$%^")
