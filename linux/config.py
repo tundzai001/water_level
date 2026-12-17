@@ -22,7 +22,7 @@ def _detect_platform() -> str:
 
 
 def _machine_uid() -> str:
-    """Lấy ID duy nhất theo phần cứng Pi/Linux/Windows (LP_<mac> trên Windows)."""
+    """Lấy đúng device_id giống agent.py (Serial Pi / machine-id / LP_<mac> trên Windows)."""
     if PLATFORM == "windows":
         mac = uuid.getnode()
         return f"LP_{mac:012x}"
@@ -32,14 +32,14 @@ def _machine_uid() -> str:
                 if line.startswith("Serial"):
                     serial_hex = line.split(":", 1)[1].strip()
                     if serial_hex:
-                        return serial_hex[-12:]
+                        return serial_hex
     except OSError:
         pass
     try:
         with open("/etc/machine-id", "r", encoding="utf-8", errors="ignore") as f:
             mid = f.read().strip()
             if mid:
-                return mid[:12]
+                return mid[:16]
     except OSError:
         pass
     mac = uuid.getnode()
@@ -70,6 +70,6 @@ MQTT_HOST = os.getenv("MQTT_HOST", "aitogy.click")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_USER = os.getenv("MQTT_USER", "mqttUser")
 MQTT_PASS = os.getenv("MQTT_PASS", "MqttPassword123$%^")
-DEVICE_ID = os.getenv("DEVICE_ID", f"sensor_{_machine_uid()}")
+DEVICE_ID = os.getenv("DEVICE_ID", _machine_uid())
 MQTT_TOPIC = os.getenv("MQTT_TOPIC", f"sensors/{DEVICE_ID}/telemetry")
 PUBLISH_INTERVAL_SEC = float(os.getenv("MQTT_INTERVAL", "5.0"))
