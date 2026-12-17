@@ -9,6 +9,7 @@ import serial
 from serial.tools import list_ports
 
 import config
+import net_manager
 
 try:
     import paho.mqtt.client as mqtt
@@ -135,12 +136,14 @@ def create_mqtt_client():
 
 
 def main():
-    print(f"[SYS] Platform: {config.PLATFORM} | Device ID: {config.DEVICE_ID}")
+    transport = net_manager.ensure_network()
+    print(f"[SYS] Platform: {config.PLATFORM} | Net: {transport} | Device ID: {config.DEVICE_ID}")
 
     client = create_mqtt_client()
     started = time.monotonic()
     last_pub = 0.0
     last_reconnect = 0.0
+    last_net_check = started
 
     while True:
         detected = auto_detect_sensor_port()
@@ -156,10 +159,13 @@ def main():
             with serial.Serial(port, baud, timeout=0.5) as ser:
                 while True:
                     now = time.monotonic()
+                    if now - last_net_check >= 10.0:
+                        last_net_check = now
+                        transport = net_manager.detect_transport()
 
                     if config.MQTT_ENABLE and client is None and (now - last_reconnect >= 10.0):
                         last_reconnect = now
-                        if has_internet():
+                        if transport != "OFFLINE" or net_manager.has_internet():
                             client = create_mqtt_client()
 
                     sensors = read_configured_sensor(ser)
@@ -168,9 +174,9 @@ def main():
                             f"{k}: {', '.join(f'{mk}={mv}' for mk, mv in v.items())}"
                             for k, v in sensors.items()
                         )
-                        print(f"[SENSOR] {summary}")
+                        print(f"[SENSOR] {summary} | Net: {transport}")
 
-                        if client and (now - last_pub >= config.PUBLISH_INTERVAL_SEC):
+                        if client and transport != "OFFLINE" and (now - last_pub >= config.PUBLISH_INTERVAL_SEC):
                             last_pub = now
                             body = {
                                 "device_id": config.DEVICE_ID,
@@ -178,6 +184,7 @@ def main():
                                 "device_type": "environment_monitoring",
                                 "sensor_type": config.SENSOR_TYPE,
                                 "sensors": sensors,
+                                "transport": transport,
                                 "uptime_s": int(now - started),
                             }
                             if "water_level" in sensors:

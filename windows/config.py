@@ -26,6 +26,9 @@ SENSOR_OFFSET = float(os.getenv("SENSOR_OFFSET", "0.0"))
 LEVEL_OFFSET_M = float(os.getenv("LEVEL_OFFSET_M", "0.0"))
 POLL_INTERVAL_SEC = float(os.getenv("SENSOR_INTERVAL", "2.0"))
 
+# Mạng trên Windows
+WIFI_SSID = os.getenv("WIFI_SSID", "")
+
 # MQTT Broker
 MQTT_ENABLE = os.getenv("MQTT_ENABLE", "1") == "1"
 MQTT_HOST = os.getenv("MQTT_HOST", "aitogy.click")
