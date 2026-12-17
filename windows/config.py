@@ -30,6 +30,10 @@ MQTT_HOST_ALT = os.getenv("MQTT_HOST_ALT", "aitogy.click")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_USER = os.getenv("MQTT_USER", "mqttUser")
 MQTT_PASS = os.getenv("MQTT_PASS", "MqttPassword123$%^")
+MQTT_PORT_ALT = int(os.getenv("MQTT_PORT_ALT", "1883"))
+MQTT_TLS_ALT = os.getenv("MQTT_TLS_ALT", "0") in ("1", "true", "True")
+MQTT_USER_ALT = os.getenv("MQTT_USER_ALT", MQTT_USER)
+MQTT_PASS_ALT = os.getenv("MQTT_PASS_ALT", MQTT_PASS)
 DEVICE_ID = os.getenv("DEVICE_ID", _machine_uid())
 MQTT_TOPIC = os.getenv("MQTT_TOPIC", f"sensors/{DEVICE_ID}/telemetry")
 PUBLISH_INTERVAL_SEC = float(os.getenv("MQTT_INTERVAL", "5.0"))
@@ -39,6 +43,10 @@ RUNTIME_CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "
 _RUNTIME_KEYS = {
     "mqtt_host": ("MQTT_HOST", str),
     "mqtt_host_alt": ("MQTT_HOST_ALT", str),
+    "mqtt_port_alt": ("MQTT_PORT_ALT", int),
+    "mqtt_tls_alt": ("MQTT_TLS_ALT", bool),
+    "mqtt_user_alt": ("MQTT_USER_ALT", str),
+    "mqtt_pass_alt": ("MQTT_PASS_ALT", str),
     "mqtt_port": ("MQTT_PORT", int),
     "mqtt_user": ("MQTT_USER", str),
     "mqtt_pass": ("MQTT_PASS", str),
@@ -64,7 +72,7 @@ def apply_runtime_config(data: dict) -> bool:
             parsed = cast(val)
         except (TypeError, ValueError):
             continue
-        if attr in {"MQTT_HOST", "MQTT_HOST_ALT", "MQTT_PORT", "MQTT_USER", "MQTT_PASS"} and globals().get(attr) != parsed:
+        if attr in {"MQTT_HOST", "MQTT_HOST_ALT", "MQTT_PORT", "MQTT_PORT_ALT", "MQTT_TLS_ALT", "MQTT_USER", "MQTT_USER_ALT", "MQTT_PASS", "MQTT_PASS_ALT"} and globals().get(attr) != parsed:
             broker_changed = True
         globals()[attr] = parsed
     return broker_changed

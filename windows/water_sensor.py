@@ -94,8 +94,18 @@ def _on_mqtt_message(client, userdata, msg):
         print(f"[CFG][WARN] Bo qua config loi: {exc}")
 
 
-def create_mqtt_client(host: str | None = None, tag: str = ""):
+def create_mqtt_client(
+    host: str | None = None,
+    tag: str = "",
+    port: int | None = None,
+    tls: bool = False,
+    user: str | None = None,
+    password: str | None = None,
+):
     target_host = (host if host is not None else config.MQTT_HOST).strip()
+    target_port = port if port is not None else config.MQTT_PORT
+    target_user = user if user is not None else config.MQTT_USER
+    target_pass = password if password is not None else config.MQTT_PASS
     if not config.MQTT_ENABLE or not target_host or mqtt is None:
         if config.MQTT_ENABLE and mqtt is None and not tag:
             print("[MQTT][WARN] Chua cai paho-mqtt, chi in console.")
@@ -108,16 +118,32 @@ def create_mqtt_client(host: str | None = None, tag: str = ""):
         client = mqtt.Client(client_id=client_id)
     client.on_connect = _on_mqtt_connect
     client.on_message = _on_mqtt_message
-    if config.MQTT_USER:
-        client.username_pw_set(config.MQTT_USER, config.MQTT_PASS)
+    if tls:
+        client.tls_set()
+    if target_user:
+        client.username_pw_set(target_user, target_pass)
     try:
-        client.connect(target_host, config.MQTT_PORT, keepalive=60)
+        client.connect(target_host, target_port, keepalive=60)
         client.loop_start()
-        print(f"[MQTT] Da ket noi broker {target_host}:{config.MQTT_PORT}")
+        print(f"[MQTT] Da ket noi broker {target_host}:{target_port}{' (TLS)' if tls else ''}")
         return client
     except Exception as exc:
-        print(f"[MQTT][ERR] Khong ket noi duoc broker {target_host}: {exc}")
+        print(f"[MQTT][ERR] Khong ket noi duoc broker {target_host}:{target_port}: {exc}")
         return None
+
+
+def _create_alt_client():
+    alt_host = config.MQTT_HOST_ALT.strip()
+    if not alt_host or (alt_host == config.MQTT_HOST and config.MQTT_PORT_ALT == config.MQTT_PORT):
+        return None
+    return create_mqtt_client(
+        alt_host,
+        "alt",
+        port=config.MQTT_PORT_ALT,
+        tls=config.MQTT_TLS_ALT,
+        user=config.MQTT_USER_ALT,
+        password=config.MQTT_PASS_ALT,
+    )
 
 
 def _close_mqtt(client):
@@ -157,8 +183,7 @@ def main():
     print(f"[SYS] Platform: {config.PLATFORM} | Net: {transport} | Device ID: {config.DEVICE_ID}")
 
     client = create_mqtt_client(config.MQTT_HOST)
-    alt_host = config.MQTT_HOST_ALT.strip()
-    alt_client = create_mqtt_client(alt_host, "alt") if alt_host and alt_host != config.MQTT_HOST else None
+    alt_client = _create_alt_client()
     started = time.monotonic()
     last_pub = 0.0
     last_reconnect = 0.0
@@ -187,14 +212,13 @@ def main():
                         _close_mqtt(client)
                         _close_mqtt(alt_client)
                         client = create_mqtt_client(config.MQTT_HOST)
-                        alt_host = config.MQTT_HOST_ALT.strip()
-                        alt_client = create_mqtt_client(alt_host, "alt") if alt_host and alt_host != config.MQTT_HOST else None
+                        alt_client = _create_alt_client()
                         last_reconnect = now
 
                     if config.MQTT_ENABLE and (now - last_reconnect >= 30.0):
                         alt_host = config.MQTT_HOST_ALT.strip()
                         need_primary = client is None or not client.is_connected()
-                        need_alt = bool(alt_host and alt_host != config.MQTT_HOST) and (alt_client is None or not alt_client.is_connected())
+                        need_alt = bool(alt_host and not (alt_host == config.MQTT_HOST and config.MQTT_PORT_ALT == config.MQTT_PORT)) and (alt_client is None or not alt_client.is_connected())
                         if (need_primary or need_alt) and (transport != "OFFLINE" or net_manager.has_internet()):
                             last_reconnect = now
                             if need_primary:
@@ -202,7 +226,7 @@ def main():
                                 client = create_mqtt_client(config.MQTT_HOST)
                             if need_alt:
                                 _close_mqtt(alt_client)
-                                alt_client = create_mqtt_client(alt_host, "alt")
+                                alt_client = _create_alt_client()
 
                     res = read_water_sensor(ser)
                     if res:
