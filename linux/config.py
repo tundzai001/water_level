@@ -1,11 +1,31 @@
 """Cấu hình cảm biến mực nước, mạng WiFi/4G và MQTT cho Raspberry Pi."""
 
 import os
+import platform
 import socket
+import uuid
+
+
+def _detect_platform() -> str:
+    sys_name = platform.system().lower()
+    if sys_name == "windows":
+        return "windows"
+    if sys_name == "linux":
+        try:
+            with open("/proc/cpuinfo", "r", encoding="utf-8", errors="ignore") as f:
+                if "Raspberry Pi" in f.read():
+                    return "raspberry_pi"
+        except OSError:
+            pass
+        return "linux"
+    return sys_name
 
 
 def _machine_uid() -> str:
-    """Lấy ID duy nhất theo phần cứng Pi/Linux để tránh trùng khi nhiều Pi cùng hostname."""
+    """Lấy ID duy nhất theo phần cứng Pi/Linux/Windows (LP_<mac> trên Windows)."""
+    if PLATFORM == "windows":
+        mac = uuid.getnode()
+        return f"LP_{mac:012x}"
     try:
         with open("/proc/cpuinfo", "r", encoding="utf-8", errors="ignore") as f:
             for line in f:
@@ -22,7 +42,11 @@ def _machine_uid() -> str:
                 return mid[:12]
     except OSError:
         pass
-    return socket.gethostname()
+    mac = uuid.getnode()
+    return f"LP_{mac:012x}" if mac else socket.gethostname()
+
+
+PLATFORM = _detect_platform()
 
 
 # Loại cảm biến: "water_level" | "rain" | "generic"

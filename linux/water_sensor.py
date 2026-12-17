@@ -90,6 +90,8 @@ def read_configured_sensor(ser: serial.Serial) -> dict | None:
 def candidate_ports() -> list[str]:
     if config.SENSOR_PORT != "auto":
         return [config.SENSOR_PORT]
+    if config.PLATFORM == "windows":
+        return [p.device for p in list_ports.comports()]
     ports = [p.device for p in list_ports.comports() if "USB" in p.device or "ACM" in p.device]
     for pattern in ("/dev/ttyUSB*", "/dev/ttyACM*", "/dev/serial0"):
         for path in sorted(glob.glob(pattern)):
@@ -175,7 +177,7 @@ def main():
                             last_pub = now
                             body = {
                                 "device_id": config.DEVICE_ID,
-                                "platform": "raspberry_pi",
+                                "platform": config.PLATFORM,
                                 "device_type": "environment_monitoring",
                                 "sensor_type": config.SENSOR_TYPE,
                                 "sensors": sensors,
