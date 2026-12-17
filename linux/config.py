@@ -68,6 +68,7 @@ WIFI_PASSWORD = os.getenv("WIFI_PASSWORD", "")
 # MQTT Broker
 MQTT_ENABLE = os.getenv("MQTT_ENABLE", "1") == "1"
 MQTT_HOST = os.getenv("MQTT_HOST", "45.117.179.125")
+MQTT_HOST_ALT = os.getenv("MQTT_HOST_ALT", "aitogy.click")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 MQTT_USER = os.getenv("MQTT_USER", "mqttUser")
 MQTT_PASS = os.getenv("MQTT_PASS", "MqttPassword123$%^")
@@ -79,6 +80,7 @@ WS_URL = os.getenv("WS_URL", "wss://connect.aitogy.com/ws/sensor")
 RUNTIME_CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtime_config.json")
 _RUNTIME_KEYS = {
     "mqtt_host": ("MQTT_HOST", str),
+    "mqtt_host_alt": ("MQTT_HOST_ALT", str),
     "mqtt_port": ("MQTT_PORT", int),
     "mqtt_user": ("MQTT_USER", str),
     "mqtt_pass": ("MQTT_PASS", str),
@@ -104,7 +106,7 @@ def apply_runtime_config(data: dict) -> bool:
             parsed = cast(val)
         except (TypeError, ValueError):
             continue
-        if attr in {"MQTT_HOST", "MQTT_PORT", "MQTT_USER", "MQTT_PASS"} and globals().get(attr) != parsed:
+        if attr in {"MQTT_HOST", "MQTT_HOST_ALT", "MQTT_PORT", "MQTT_USER", "MQTT_PASS"} and globals().get(attr) != parsed:
             broker_changed = True
         globals()[attr] = parsed
     return broker_changed

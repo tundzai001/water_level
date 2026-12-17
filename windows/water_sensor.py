@@ -94,12 +94,14 @@ def _on_mqtt_message(client, userdata, msg):
         print(f"[CFG][WARN] Bo qua config loi: {exc}")
 
 
-def create_mqtt_client():
-    if not config.MQTT_ENABLE or mqtt is None:
-        if config.MQTT_ENABLE and mqtt is None:
+def create_mqtt_client(host: str | None = None, tag: str = ""):
+    target_host = (host if host is not None else config.MQTT_HOST).strip()
+    if not config.MQTT_ENABLE or not target_host or mqtt is None:
+        if config.MQTT_ENABLE and mqtt is None and not tag:
             print("[MQTT][WARN] Chua cai paho-mqtt, chi in console.")
         return None
-    client_id = f"{config.DEVICE_ID}_{int(time.time())}"
+    suffix = f"_{tag}" if tag else ""
+    client_id = f"{config.DEVICE_ID}{suffix}_{int(time.time())}"
     if hasattr(mqtt, "CallbackAPIVersion"):
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
     else:
@@ -109,13 +111,23 @@ def create_mqtt_client():
     if config.MQTT_USER:
         client.username_pw_set(config.MQTT_USER, config.MQTT_PASS)
     try:
-        client.connect(config.MQTT_HOST, config.MQTT_PORT, keepalive=60)
+        client.connect(target_host, config.MQTT_PORT, keepalive=60)
         client.loop_start()
-        print(f"[MQTT] Da ket noi broker {config.MQTT_HOST}:{config.MQTT_PORT}")
+        print(f"[MQTT] Da ket noi broker {target_host}:{config.MQTT_PORT}")
         return client
     except Exception as exc:
-        print(f"[MQTT][ERR] Khong ket noi duoc broker: {exc}")
+        print(f"[MQTT][ERR] Khong ket noi duoc broker {target_host}: {exc}")
         return None
+
+
+def _close_mqtt(client):
+    if client is None:
+        return
+    try:
+        client.loop_stop()
+        client.disconnect()
+    except Exception:
+        pass
 
 
 def send_via_websocket(payload: str) -> bool:
@@ -144,7 +156,9 @@ def main():
     transport = net_manager.ensure_network()
     print(f"[SYS] Platform: {config.PLATFORM} | Net: {transport} | Device ID: {config.DEVICE_ID}")
 
-    client = create_mqtt_client()
+    client = create_mqtt_client(config.MQTT_HOST)
+    alt_host = config.MQTT_HOST_ALT.strip()
+    alt_client = create_mqtt_client(alt_host, "alt") if alt_host and alt_host != config.MQTT_HOST else None
     started = time.monotonic()
     last_pub = 0.0
     last_reconnect = 0.0
@@ -170,24 +184,25 @@ def main():
 
                     if _mqtt_reload_needed:
                         _mqtt_reload_needed = False
-                        if client is not None:
-                            try:
-                                client.loop_stop()
-                                client.disconnect()
-                            except Exception:
-                                pass
-                        client = create_mqtt_client()
+                        _close_mqtt(client)
+                        _close_mqtt(alt_client)
+                        client = create_mqtt_client(config.MQTT_HOST)
+                        alt_host = config.MQTT_HOST_ALT.strip()
+                        alt_client = create_mqtt_client(alt_host, "alt") if alt_host and alt_host != config.MQTT_HOST else None
                         last_reconnect = now
 
-                    if config.MQTT_ENABLE and (client is None or not client.is_connected()) and (now - last_reconnect >= 30.0):
-                        last_reconnect = now
-                        if transport != "OFFLINE" or net_manager.has_internet():
-                            if client is not None:
-                                try:
-                                    client.loop_stop()
-                                except Exception:
-                                    pass
-                            client = create_mqtt_client()
+                    if config.MQTT_ENABLE and (now - last_reconnect >= 30.0):
+                        alt_host = config.MQTT_HOST_ALT.strip()
+                        need_primary = client is None or not client.is_connected()
+                        need_alt = bool(alt_host and alt_host != config.MQTT_HOST) and (alt_client is None or not alt_client.is_connected())
+                        if (need_primary or need_alt) and (transport != "OFFLINE" or net_manager.has_internet()):
+                            last_reconnect = now
+                            if need_primary:
+                                _close_mqtt(client)
+                                client = create_mqtt_client(config.MQTT_HOST)
+                            if need_alt:
+                                _close_mqtt(alt_client)
+                                alt_client = create_mqtt_client(alt_host, "alt")
 
                     res = read_water_sensor(ser)
                     if res:
@@ -218,9 +233,13 @@ def main():
                                 info = client.publish(config.MQTT_TOPIC, payload, qos=0, retain=False)
                                 if info.rc == mqtt.MQTT_ERR_SUCCESS:
                                     sent_mqtt = True
-                                    print(f"[MQTT][TX] {config.MQTT_TOPIC} -> {payload}")
+                                    print(f"[MQTT][TX] {config.MQTT_HOST} {config.MQTT_TOPIC} -> {payload}")
                             if not sent_mqtt and send_via_websocket(payload):
                                 print(f"[WS][TX] {config.WS_URL}/{config.DEVICE_ID} -> {payload}")
+                            if alt_client and alt_client.is_connected():
+                                alt_info = alt_client.publish(config.MQTT_TOPIC, payload, qos=0, retain=False)
+                                if alt_info.rc == mqtt.MQTT_ERR_SUCCESS:
+                                    print(f"[MQTT][TX-ALT] {config.MQTT_HOST_ALT} {config.MQTT_TOPIC}")
                     else:
                         print("[SENSOR][ERR] Timeout hoac sai CRC")
 
