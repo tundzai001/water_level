@@ -83,15 +83,21 @@ def _on_mqtt_connect(client, userdata, flags, reason_code, properties=None):
     client.subscribe("sensors/all/config", qos=1)
 
 
-def _on_mqtt_message(client, userdata, msg):
+def _apply_remote_config(raw: str | bytes, source: str):
     global _mqtt_reload_needed
     try:
-        data = json.loads(msg.payload.decode("utf-8"))
+        data = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+        if isinstance(data, dict) and data.get("type") == "sensor_config" and isinstance(data.get("config"), dict):
+            data = data["config"]
         if isinstance(data, dict) and config.save_runtime_config(data):
-            print(f"[CFG] Cap nhat MQTT broker moi: {config.MQTT_HOST}:{config.MQTT_PORT}")
+            print(f"[CFG][{source}] Cap nhat MQTT broker moi: {config.MQTT_HOST}:{config.MQTT_PORT}")
             _mqtt_reload_needed = True
     except Exception as exc:
-        print(f"[CFG][WARN] Bo qua config loi: {exc}")
+        print(f"[CFG][WARN] Bo qua config loi ({source}): {exc}")
+
+
+def _on_mqtt_message(client, userdata, msg):
+    _apply_remote_config(msg.payload, "MQTT")
 
 
 def create_mqtt_client(
@@ -165,6 +171,16 @@ def send_via_websocket(payload: str) -> bool:
         if _ws_conn is None:
             _ws_conn = websocket.create_connection(url, timeout=5)
         _ws_conn.send(payload)
+        _ws_conn.settimeout(0.05)
+        try:
+            incoming = _ws_conn.recv()
+            if incoming:
+                _apply_remote_config(incoming, "WS")
+        except Exception:
+            pass
+        finally:
+            if _ws_conn is not None:
+                _ws_conn.settimeout(5)
         return True
     except Exception as exc:
         print(f"[WS][ERR] Loi gui WebSocket ({url}): {exc}")
