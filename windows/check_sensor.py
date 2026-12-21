@@ -102,6 +102,37 @@ def main():
                         fp, fl = struct.unpack(">ff", flt)
                         print(f"Float Press (0x003C): {fp:.4f} {UNITS.get(u_press, '')}")
                         print(f"Float Level (0x003E): {fl:.4f} {UNITS.get(u_level, '')}\n")
+
+                    temp_flt = read_regs(ser, slave, 0x0040, 2)
+                    if temp_flt:
+                        (ft,) = struct.unpack(">f", temp_flt)
+                        print(f"Float Temp  (0x0040): {ft:.2f} °C")
+
+                    meta = read_regs(ser, slave, 0x002D, 6)
+                    if meta:
+                        cal_date, s1, s2, s3, s4 = struct.unpack(">IHHHH", meta)
+                        print(f"Cal Date    (0x002D): {cal_date}")
+                        print(f"Serial Regs (0x002F): {s1:04X} {s2:04X} {s3:04X} {s4:04X}")
+
+                    misc = read_regs(ser, slave, 0x0033, 4)
+                    if misc:
+                        op_mode, filt_t, _, auto_rep = struct.unpack(">HHHH", misc)
+                        print(f"Mode/Filter/AutoRep : {op_mode} / {filt_t / 10:.1f}s / {auto_rep}s\n")
+
+                    print("--- Quet toan bo thanh ghi 0x0000..0x004F ---")
+                    for base in range(0x0000, 0x0050, 16):
+                        block = read_regs(ser, slave, base, 16)
+                        if block:
+                            vals = struct.unpack(">16H", block)
+                            non_zero = [f"0x{base + i:02X}={v}(0x{v:04X})" for i, v in enumerate(vals) if v != 0]
+                            print("  Non-zero:", ", ".join(non_zero) if non_zero else "(all 0)")
+
+                    print("\n--- Do on dinh 5 lan lien tiep ---")
+                    for idx in range(5):
+                        s = read_regs(ser, slave, 0x003C, 4)
+                        if s:
+                            fp, fl = struct.unpack(">ff", s)
+                            print(f"  #{idx + 1}: P={fp:.4f} {UNITS.get(u_press, '')} | L={fl:.4f} {UNITS.get(u_level, '')}")
                     return
             except serial.SerialException as exc:
                 print(f"Bo qua {port} ({baud}): {exc}")
